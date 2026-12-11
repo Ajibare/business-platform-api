@@ -36,12 +36,24 @@ export class RolesGuard implements CanActivate {
 
     const membership = await this.prisma.membership.findUnique({
       where: { organizationId_userId: { organizationId: organisationId, userId } },
+      include: { organization: { select: { status: true } } },
     });
 
     if (!membership || !membership.active) {
       throw new ForbiddenException({
         code: 'FORBIDDEN',
         message: 'User is not an active member of the organisation.',
+      });
+    }
+
+    if (
+      membership.organization?.status &&
+      membership.organization.status !== 'ACTIVE'
+    ) {
+      throw new ForbiddenException({
+        code: 'ORGANISATION_SUSPENDED',
+        message:
+          'This pharmacy workspace is suspended. Contact platform support to restore access.',
       });
     }
 

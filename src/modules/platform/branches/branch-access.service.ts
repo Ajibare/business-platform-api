@@ -66,7 +66,11 @@ export class BranchAccessService {
     const [membership, user] = await Promise.all([
       this.prisma.membership.findUnique({
         where: { organizationId_userId: { organizationId, userId } },
-        select: { role: true, active: true },
+        select: {
+          role: true,
+          active: true,
+          organization: { select: { status: true } },
+        },
       }),
       this.prisma.user.findUnique({ where: { id: userId }, select: { status: true } }),
     ]);
@@ -75,6 +79,17 @@ export class BranchAccessService {
       throw new ForbiddenException({
         code: 'FORBIDDEN',
         message: 'User is not an active member of the organisation.',
+      });
+    }
+
+    if (
+      membership.organization?.status &&
+      membership.organization.status !== 'ACTIVE'
+    ) {
+      throw new ForbiddenException({
+        code: 'ORGANISATION_SUSPENDED',
+        message:
+          'This pharmacy workspace is suspended. Contact platform support to restore access.',
       });
     }
 

@@ -1,4 +1,5 @@
 import { UnauthorizedException, Injectable } from '@nestjs/common';
+import { SessionScope } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import { REFRESH_TOKEN_TTL_DAYS } from './auth.constants';
 import { generateOpaqueToken, hashSecret } from './auth.utils';
@@ -6,6 +7,13 @@ import { generateOpaqueToken, hashSecret } from './auth.utils';
 export interface SessionMeta {
   ipAddress?: string | null;
   userAgent?: string | null;
+}
+
+export interface SessionOptions {
+  /** Platform sessions are isolated from customer workspace sessions. */
+  scope?: SessionScope;
+  /** Overrides the default lifetime, so platform sessions can be shorter. */
+  ttlMs?: number;
 }
 
 export interface IssuedSession {
@@ -17,6 +25,7 @@ export interface IssuedSession {
 export interface RotatedSession extends IssuedSession {
   userId: string;
   organisationId: string | null;
+  scope: SessionScope;
 }
 
 /**
@@ -33,17 +42,19 @@ export class SessionService {
     userId: string,
     organisationId: string | null,
     meta: SessionMeta = {},
+    options: SessionOptions = {},
   ): Promise<IssuedSession> {
     const sessionId = generateOpaqueToken().slice(0, 24);
     const secret = generateOpaqueToken();
     const refreshToken = `${sessionId}.${secret}`;
-    const expiresAt = this.expiryDate();
+    const expiresAt = this.expiryDate(options.ttlMs);
 
     await this.prisma.authSession.create({
       data: {
         id: sessionId,
         userId,
         organisationId,
+        scope: options.scope ?? SessionScope.WORKSPACE,
         refreshTokenHash: hashSecret(refreshToken),
         expiresAt,
         userAgent: meta.userAgent?.slice(0, 255) ?? null,
@@ -59,7 +70,11 @@ export class SessionService {
    * A token that is presented twice means the cookie leaked, so every session
    * for that user is revoked rather than silently minting a new pair.
    */
-  async rotate(refreshToken: string, meta: SessionMeta = {}): Promise<RotatedSession> {
+  async rotate(
+    refreshToken: string,
+    meta: SessionMeta = {},
+    options: SessionOptions = {},
+  ): Promise<RotatedSession> {
     const token = refreshToken?.trim();
     if (!token || !token.includes('.')) {
       throw new UnauthorizedException({
@@ -68,9 +83,14 @@ export class SessionService {
       });
     }
 
+    const expectedScope = options.scope ?? SessionScope.WORKSPACE;
     const sessionId = token.split('.')[0];
     const session = await this.prisma.authSession.findFirst({
-      where: { id: sessionId, refreshTokenHash: hashSecret(token) },
+      where: {
+        id: sessionId,
+        refreshTokenHash: hashSecret(token),
+        scope: expectedScope,
+      },
     });
 
     if (!session) {
@@ -99,17 +119,22 @@ export class SessionService {
       });
     }
 
-    if (!session.organisationId) {
+    if (session.scope === SessionScope.WORKSPACE && !session.organisationId) {
       throw new UnauthorizedException({
         code: 'NO_WORKSPACE',
         message: 'Your account is not linked to a pharmacy workspace.',
       });
     }
 
-    const replacement = await this.create(session.userId, session.organisationId, {
-      ...meta,
-      userAgent: meta.userAgent ?? session.userAgent,
-    });
+    const replacement = await this.create(
+      session.userId,
+      session.organisationId,
+      {
+        ...meta,
+        userAgent: meta.userAgent ?? session.userAgent,
+      },
+      { scope: session.scope, ttlMs: options.ttlMs },
+    );
 
     await this.prisma.authSession.update({
       where: { id: session.id },
@@ -124,6 +149,7 @@ export class SessionService {
       ...replacement,
       userId: session.userId,
       organisationId: session.organisationId,
+      scope: session.scope,
     };
   }
 
@@ -144,14 +170,14 @@ export class SessionService {
     });
   }
 
-  async revokeAllForUser(userId: string): Promise<void> {
+  async revokeAllForUser(userId: string, scope?: SessionScope): Promise<void> {
     await this.prisma.authSession.updateMany({
-      where: { userId, revokedAt: null },
+      where: { userId, revokedAt: null, ...(scope ? { scope } : {}) },
       data: { revokedAt: new Date() },
     });
   }
 
-  private expiryDate(): Date {
-    return new Date(Date.now() + REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
+  private expiryDate(ttlMs?: number): Date {
+    return new Date(Date.now() + (ttlMs ?? REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000));
   }
 }

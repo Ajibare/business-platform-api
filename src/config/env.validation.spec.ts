@@ -185,6 +185,7 @@ describe('validateEnvironment', () => {
       NODE_ENV: 'production',
       DATABASE_URL: `${POOLER}&sslmode=require`,
       DIRECT_URL: `${DIRECT}?sslmode=require`,
+      JWT_SECRET: 'test-only-production-secret-value-1234567890',
     };
     expect(() => validateEnvironment(config)).not.toThrow();
   });

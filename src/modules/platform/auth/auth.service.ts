@@ -500,7 +500,9 @@ export class AuthService {
       include: {
         memberships: {
           where: { active: true },
-          include: { organization: { select: { id: true, name: true } } },
+          include: {
+            organization: { select: { id: true, name: true, status: true } },
+          },
           orderBy: { createdAt: 'asc' },
         },
       },
@@ -552,6 +554,17 @@ export class AuthService {
       throw new ForbiddenException({
         code: 'NO_WORKSPACE',
         message: 'This account is not linked to a pharmacy workspace yet. Ask an owner to invite you.',
+      });
+    }
+
+    if (
+      membership.organization.status &&
+      membership.organization.status !== 'ACTIVE'
+    ) {
+      throw new ForbiddenException({
+        code: 'ORGANISATION_SUSPENDED',
+        message:
+          'This pharmacy workspace is suspended. Contact platform support to restore access.',
       });
     }
 
@@ -863,7 +876,7 @@ export class AuthService {
         phone: true,
         status: true,
         memberships: {
-          where: { active: true },
+          where: { active: true, organization: { status: 'ACTIVE' } },
           orderBy: { createdAt: 'asc' },
           select: { organizationId: true, role: true },
         },
@@ -952,6 +965,14 @@ export class AuthService {
       throw new ForbiddenException({
         code: 'FORBIDDEN',
         message: 'You do not have access to this workspace.',
+      });
+    }
+
+    if (organisation.status && organisation.status !== 'ACTIVE') {
+      throw new ForbiddenException({
+        code: 'ORGANISATION_SUSPENDED',
+        message:
+          'This pharmacy workspace is suspended. Contact platform support to restore access.',
       });
     }
 

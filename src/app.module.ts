@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { AdminModule } from './modules/platform/admin/admin.module';
+import { AnnouncementsModule } from './modules/platform/announcements/announcements.module';
 import { AuthModule } from './modules/platform/auth/auth.module';
 import { AuditModule } from './modules/platform/audit/audit.module';
 import { BillingModule } from './modules/platform/billing/billing.module';
@@ -25,6 +27,8 @@ import { validateEnvironment } from './config/env.validation';
     ConfigModule.forRoot({ isGlobal: true, validate: validateEnvironment }),
     DatabaseModule,
     AuthModule,
+    AdminModule,
+    AnnouncementsModule,
     UsersModule,
     OrganisationsModule,
     MembershipsModule,

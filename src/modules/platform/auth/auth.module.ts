@@ -29,6 +29,6 @@ import { SessionService } from './session.service';
     InvitationsService,
     OnboardingService,
   ],
-  exports: [AuthService],
+  exports: [AuthService, SessionService, RateLimitService],
 })
 export class AuthModule {}

@@ -20,7 +20,48 @@ REST API for the multi-product SaaS platform. Pharmacy Stock Intelligence is the
 - Run `npm run start:dev`.
 
 The web app in `business-platform-web` talks to this API only. It never holds a database
-connection, a Supabase key or a JWT secret.
+connection, a Supabase key or a JWT secret. The platform console in
+`business-platform-admin` uses the same API through a separate `/api/v1/admin/*`
+surface and a separate authentication boundary.
+
+## Platform administration
+
+The admin console is an independent Next.js app on port `3002`; the customer app
+runs on `3000` and this API on `3001`.
+
+- `APP_ADMIN_URL` builds invitation links (default `http://localhost:3002`).
+- `APP_WEB_URL` is the customer origin (default `http://localhost:3000`). Both are
+  added to CORS and the Origin allow-list alongside `CORS_ORIGINS`.
+- Platform access tokens carry `scope: 'platform'` and are signed with
+  `PLATFORM_JWT_SECRET` when set, otherwise `JWT_SECRET`. A workspace token can
+  never call an admin route and a platform token can never call a workspace route.
+- Admin refresh cookies use `psi_admin_refresh` on `/api/v1/admin/auth`; the
+  customer cookie is untouched.
+- Enable the API docs with `SWAGGER_ENABLED=true` (default) at `/api/docs`.
+
+```bash
+# one-time: seed the first platform administrator from INITIAL_ADMIN_* env vars
+# (idempotent; refuses to promote or overwrite an existing customer account)
+npm run seed
+
+# reset the seeded administrator password from INITIAL_ADMIN_* env vars
+npm run admin:reset-password
+
+# seed the plan/feature catalogue (idempotent)
+npm run admin:seed
+
+# start the console in another terminal
+cd ../business-platform-admin && npm install && npm run dev
+```
+
+The seed reads `INITIAL_ADMIN_NAME`, `INITIAL_ADMIN_EMAIL` and
+`INITIAL_ADMIN_PASSWORD`; keep them only in `.env` and never commit the real
+password. Rotate it with `npm run admin:reset-password`, which also revokes
+active platform sessions and pending OTPs. Sign in at
+<http://localhost:3002/sign-in>. Email one-time codes and invitations use the
+configured email transport; with the development `log` transport the API prints
+the code/link and returns a `devCode`/`devInviteUrl` where applicable.
+Production requires a real transport.
 
 ## Database: Supabase PostgreSQL
 
@@ -159,10 +200,15 @@ migration SQL.
   policies first; do not rely on the API's connection string for that.
 - Never put the Supabase `service_role` key in the web app or in any `NEXT_PUBLIC_*`
   variable.
+- Platform administration is a separate credential scope. Admin routes require a
+  platform token plus a platform permission; they never inherit workspace access.
+  Suspending an organisation or user revokes that account's live workspace
+  sessions, and every admin mutation is written to `PlatformAuditLog`.
 
 ## Module structure
 
-- `src/modules/platform` - auth, users, organisations, memberships, permissions, staff, branches, subscriptions, billing, notifications, audit, files.
+- `src/modules/platform` - auth, users, organisations, memberships, permissions, staff, branches, subscriptions, billing, notifications, audit, files, announcements.
+- `src/modules/platform/admin` - platform auth, administrators, dashboard, customers, users, plans, features, subscriptions, support, announcements and the platform audit log.
 - `src/modules/products/pharmacy` - inventory, medicines, batches, suppliers, expiry, transfers, reports.
 - `src/config` - startup validation of environment configuration.
 

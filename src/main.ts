@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, VersioningType } from '@nestjs/common';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { validationException } from './common/validation/validation-exception';
@@ -17,10 +18,17 @@ async function bootstrap() {
 
   // Credentials are required so the HttpOnly refresh cookie travels between the
   // web app and the API. Origins come from configuration, never from the request.
-  const origins = (process.env.CORS_ORIGINS ?? 'http://localhost:3000')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
+  const origins = Array.from(
+    new Set(
+      [
+        ...(process.env.CORS_ORIGINS ?? '').split(','),
+        process.env.APP_WEB_URL ?? 'http://localhost:3000',
+        process.env.APP_ADMIN_URL ?? 'http://localhost:3002',
+      ]
+        .map((origin) => origin.trim())
+        .filter(Boolean),
+    ),
+  );
   app.enableCors({
     origin: origins,
     credentials: true,
@@ -29,6 +37,26 @@ async function bootstrap() {
     // the API checks it against the caller's branch access before using it.
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Branch-Id'],
   });
+
+  if (process.env.SWAGGER_ENABLED !== 'false') {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('Pharmacy Stock Intelligence API')
+      .setDescription(
+        'Workspace API and platform administration API for Pharmacy Stock Intelligence.',
+      )
+      .setVersion('1.0')
+      .addBearerAuth(
+        { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+        'access-token',
+      )
+      .addCookieAuth('psi_refresh', { type: 'apiKey', in: 'cookie' }, 'workspace-refresh')
+      .addCookieAuth('psi_admin_refresh', { type: 'apiKey', in: 'cookie' }, 'admin-refresh')
+      .build();
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('api/docs', app, document, {
+      swaggerOptions: { persistAuthorization: true },
+    });
+  }
 
   await app.listen(process.env.PORT ?? 3001);
 }

@@ -165,5 +165,45 @@ export function validateEnvironment(
   for (const warning of collectDatabaseWarnings(database, 'DATABASE_URL')) {
     logger.warn(warning);
   }
+  validateAuthEnvironment(config, isProduction);
   return config;
+}
+
+function validateAuthEnvironment(
+  config: Record<string, unknown>,
+  isProduction: boolean,
+): void {
+  const sameSite = String(config.AUTH_COOKIE_SAME_SITE ?? 'lax').toLowerCase();
+  if (!['lax', 'strict', 'none'].includes(sameSite)) {
+    throw new DatabaseConfigError(
+      'AUTH_COOKIE_SAME_SITE must be lax, strict or none.',
+    );
+  }
+  if (sameSite === 'none' && config.AUTH_COOKIE_SECURE !== 'true') {
+    throw new DatabaseConfigError(
+      'AUTH_COOKIE_SAME_SITE=none requires AUTH_COOKIE_SECURE=true.',
+    );
+  }
+
+  const swaggerEnabled = String(config.SWAGGER_ENABLED ?? 'true').toLowerCase();
+  if (!['true', 'false'].includes(swaggerEnabled)) {
+    throw new DatabaseConfigError('SWAGGER_ENABLED must be true or false.');
+  }
+
+  if (isProduction) {
+    const jwtSecret = String(config.JWT_SECRET ?? '');
+    if (!jwtSecret || jwtSecret === 'change-me-in-production' || jwtSecret.length < 32) {
+      throw new DatabaseConfigError(
+        'JWT_SECRET must be a unique value of at least 32 characters in production.',
+      );
+    }
+    if (
+      config.PLATFORM_JWT_SECRET &&
+      String(config.PLATFORM_JWT_SECRET).length < 32
+    ) {
+      throw new DatabaseConfigError(
+        'PLATFORM_JWT_SECRET must be at least 32 characters when set.',
+      );
+    }
+  }
 }

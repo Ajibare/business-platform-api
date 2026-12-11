@@ -171,6 +171,10 @@ Errors are JSON with a stable `code`; the web app matches on the code and shows
 | `JWT_SECRET` | — | Signs access tokens. Required outside development. |
 | `AUTH_SECRET_PEPPER` | falls back to `JWT_SECRET` | Keys every stored code, reset token, invitation token and refresh hash. Rotating it invalidates all of them. |
 | `APP_WEB_URL` | `CORS_ORIGINS[0]` | Builds the links in verification, reset and invitation email. |
+| `APP_ADMIN_URL` | `http://localhost:3002` | Builds platform invitation links and is added to CORS. |
+| `PLATFORM_JWT_SECRET` | falls back to `JWT_SECRET` | Signs platform tokens; at least 32 characters when set. |
+| `AUTH_COOKIE_SAME_SITE` | `lax` | `none` requires `AUTH_COOKIE_SECURE=true`. |
+| `SWAGGER_ENABLED` | `true` | Serves `/api/docs`; set `false` in production if not needed. |
 | `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated. Also the allow-list for the Origin check. |
 | `AUTH_ACCESS_TOKEN_TTL_SECONDS` | `900` | |
 | `AUTH_REFRESH_TOKEN_DAYS` | `30` | |
@@ -187,6 +191,46 @@ Errors are JSON with a stable `code`; the web app matches on the code and shows
 In development with the `log` transport, the registration response also carries
 `devCode` and invitation creation carries `devInviteUrl`. Both are impossible
 when `NODE_ENV=production`. The web app does not render either of them.
+
+## Platform administration boundary
+
+The platform console is a second application with its own users, roles and
+sessions. It does not reuse a workspace membership and cannot act on behalf of a
+tenant.
+
+| Concern | Workspace | Platform |
+| --- | --- | --- |
+| Routes | `/api/v1/*` | `/api/v1/admin/*` |
+| Token scope | `scope: 'workspace'` | `scope: 'platform'` |
+| Signing secret | `JWT_SECRET` | `PLATFORM_JWT_SECRET ?? JWT_SECRET` |
+| Refresh cookie | `psi_refresh`, path `/api/v1/auth` | `psi_admin_refresh`, path `/api/v1/admin/auth` |
+| Access TTL | 15 minutes | 10 minutes |
+| Refresh TTL | 30 days | 8 hours |
+| Second factor | Email code at registration | Email one-time code on every sign-in |
+| Roles | OWNER, MANAGER, INVENTORY_STAFF, READ_ONLY | SUPER_ADMIN, PLATFORM_ADMIN, SUPPORT_ADMIN, BILLING_ADMIN, READ_ONLY_ADMIN |
+
+Platform guards reject a token whose scope is not `platform`, and the workspace
+`JwtAuthGuard` rejects platform tokens. `PlatformPermissionsGuard` reads the
+platform role's permission list and checks the suspended/active state on every
+request, so a role change or suspension takes effect immediately.
+
+Admin accounts are created only by `npm run admin:provision` or by a
+`SUPER_ADMIN` invitation; there is no public platform sign-up. OTP challenges
+expire after 10 minutes, allow five attempts, and enforce a 60-second resend
+cooldown and five resends. Invitations expire after seven days and are single
+use. Only `SUPER_ADMIN` may manage administrators, and the last active
+`SUPER_ADMIN` cannot be demoted or suspended.
+
+Suspension is enforced for customer sessions as well:
+
+- A non-`ACTIVE` organisation blocks sign-in with `ORGANISATION_SUSPENDED`,
+  drops its memberships from session resolution, and fails `RolesGuard` and
+  branch access checks. Changing the status revokes the organisation's live
+  sessions.
+- A `SUSPENDED` or `DEACTIVATED` user blocks sign-in globally and has every
+  session revoked when an administrator changes the status.
+- Every admin mutation is recorded in `PlatformAuditLog` with actor, action,
+  entity and before/after metadata.
 
 ## Adding a protected endpoint
 

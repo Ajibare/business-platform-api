@@ -3,10 +3,10 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider  = "postgresql"
   // Pooled connection used by the running API (Supabase transaction pooler in
   // production, a direct connection locally).
-  url      = env("DATABASE_URL")
+  url       = env("DATABASE_URL")
   // Unpooled connection used by `prisma migrate` and `prisma db`, which need a
   // session that can hold advisory locks and run DDL.
   directUrl = env("DIRECT_URL")
@@ -33,12 +33,94 @@ enum UserStatus {
   SUSPENDED
 }
 
+/// Platform-wide state of a customer workspace. A suspended workspace keeps its
+/// data, but none of its members can sign in or use the API until it is restored.
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+/// Which authentication boundary a refresh session belongs to. A workspace
+/// session can never be exchanged for platform access and vice versa.
+enum SessionScope {
+  WORKSPACE
+  PLATFORM
+}
+
+enum PlatformRole {
+  SUPER_ADMIN
+  PLATFORM_ADMIN
+  SUPPORT_ADMIN
+  BILLING_ADMIN
+  READ_ONLY_ADMIN
+}
+
+enum PlatformAdminStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum PlatformInvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+}
+
+enum PlanStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum BillingInterval {
+  MONTHLY
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  PAUSED
+  CANCELLED
+  EXPIRED
+}
+
+enum AnnouncementStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum AnnouncementAudience {
+  ALL_ORGANISATIONS
+  SELECTED_ORGANISATIONS
+}
+
+enum SupportTicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_ON_CUSTOMER
+  RESOLVED
+  CLOSED
+}
+
+enum SupportTicketPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
 enum BranchStatus {
   ACTIVE
   INACTIVE
 }
 
-/** Per-member grant or denial that wins over the role's default set. */
+/**
+ * Per-member grant or denial that wins over the role's default set.
+ */
 enum PermissionEffect {
   GRANT
   DENY
@@ -88,81 +170,92 @@ enum SaleStatus {
 }
 
 model Organization {
-  id              String          @id @default(cuid())
-  name            String
-  slug            String          @unique
-  timezone        String          @default("Africa/Lagos")
-  currency        String          @default("NGN")
-  phone           String?
-  address         String?
-  outletProfile   String?
-  nearExpiryWarningDays Int       @default(90)
-  defaultUnit     String?
-  defaultMinStockLevel Decimal?   @db.Decimal(14, 3)
+  id                      String                        @id @default(cuid())
+  name                    String
+  slug                    String                        @unique
+  timezone                String                        @default("Africa/Lagos")
+  currency                String                        @default("NGN")
+  phone                   String?
+  address                 String?
+  outletProfile           String?
+  nearExpiryWarningDays   Int                           @default(90)
+  defaultUnit             String?
+  defaultMinStockLevel    Decimal?                      @db.Decimal(14, 3)
   /// When true, a transfer waits in PENDING_APPROVAL before stock moves.
-  requireTransferApproval Boolean @default(false)
-  onboardingCompletedAt DateTime?
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
-  memberships     Membership[]
-  branches        Branch[]
-  rolePermissions RolePermission[]
-  memberPermissions MemberPermission[]
-  transfers       StockTransfer[]
-  products        Product[]
-  batches         Batch[]
-  movements       StockMovement[]
-  batchBalances   BatchBalance[]
-  suppliers       Supplier[]
-  receipts        StockReceipt[]
-  notifications   Notification[]
-  notificationPrefs NotificationPreference?
-  recipients      NotificationRecipient[]
-  deliveries      NotificationDelivery[]
-  auditLogs       AuditLog[]
-  importJobs      ImportJob[]
-  invitations     StaffInvitation[]
-  onboarding      OnboardingProgress?
-  sales           Sale[]
-  saleReturns     SaleReturn[]
+  requireTransferApproval Boolean                       @default(false)
+  /// Platform-controlled lifecycle. Suspension blocks every member at once.
+  status                  OrganizationStatus            @default(ACTIVE)
+  suspendedAt             DateTime?
+  suspendedReason         String?
+  onboardingCompletedAt   DateTime?
+  createdAt               DateTime                      @default(now())
+  updatedAt               DateTime                      @updatedAt
+  memberships             Membership[]
+  branches                Branch[]
+  rolePermissions         RolePermission[]
+  memberPermissions       MemberPermission[]
+  transfers               StockTransfer[]
+  products                Product[]
+  batches                 Batch[]
+  movements               StockMovement[]
+  batchBalances           BatchBalance[]
+  suppliers               Supplier[]
+  receipts                StockReceipt[]
+  notifications           Notification[]
+  notificationPrefs       NotificationPreference?
+  recipients              NotificationRecipient[]
+  deliveries              NotificationDelivery[]
+  auditLogs               AuditLog[]
+  importJobs              ImportJob[]
+  invitations             StaffInvitation[]
+  onboarding              OnboardingProgress?
+  sales                   Sale[]
+  saleReturns             SaleReturn[]
+  subscriptions           Subscription[]
+  featureOverrides        OrganisationFeatureOverride[]
+  announcementTargets     AnnouncementOrganisation[]
+  announcementReads       AnnouncementRead[]
+  supportTickets          SupportTicket[]
 }
 
 model User {
-  id           String        @id @default(cuid())
-  name         String?
-  email        String?       @unique
-  phone        String?       @unique
-  passwordHash String?
-  status       UserStatus    @default(ACTIVE)
-  emailVerifiedAt DateTime?
-  phoneVerifiedAt DateTime?
-  failedLoginAttempts Int      @default(0)
-  lockedUntil  DateTime?
-  lastLoginAt  DateTime?
-  passwordChangedAt DateTime?
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
-  memberships  Membership[]
-  sessions     AuthSession[]
-  passwordResets PasswordReset[]
-  branchAssignments BranchStaff[]
-  managedBranches Branch[]    @relation("BranchManager")
+  id                  String             @id @default(cuid())
+  name                String?
+  email               String?            @unique
+  phone               String?            @unique
+  passwordHash        String?
+  status              UserStatus         @default(ACTIVE)
+  emailVerifiedAt     DateTime?
+  phoneVerifiedAt     DateTime?
+  failedLoginAttempts Int                @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  passwordChangedAt   DateTime?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  memberships         Membership[]
+  sessions            AuthSession[]
+  passwordResets      PasswordReset[]
+  branchAssignments   BranchStaff[]
+  managedBranches     Branch[]           @relation("BranchManager")
   permissionOverrides MemberPermission[]
+  platformAdmin       PlatformAdmin?
+  announcementReads   AnnouncementRead[]
 }
 
 model Membership {
   organizationId String
   userId         String
-  role           Role          @default(READ_ONLY)
+  role           Role             @default(READ_ONLY)
   /// Kept in step with `status` for the guards written before branches existed.
-  active         Boolean       @default(true)
+  active         Boolean          @default(true)
   status         MembershipStatus @default(ACTIVE)
   /// Why access was suspended or removed, shown on the staff detail page.
   statusReason   String?
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
-  organization   Organization  @relation(fields: [organizationId], references: [id])
-  user           User          @relation(fields: [userId], references: [id])
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  organization   Organization     @relation(fields: [organizationId], references: [id])
+  user           User             @relation(fields: [userId], references: [id])
 
   @@id([organizationId, userId])
   @@index([userId, active])
@@ -173,7 +266,7 @@ model Membership {
  * across branches; batches, balances, movements and sales belong to exactly one.
  */
 model Branch {
-  id             String       @id @default(cuid())
+  id             String                  @id @default(cuid())
   organizationId String
   name           String
   /// Short human code, unique inside the organisation (for example MAIN, LEK-01).
@@ -182,13 +275,13 @@ model Branch {
   phone          String?
   email          String?
   managerUserId  String?
-  status         BranchStatus @default(ACTIVE)
+  status         BranchStatus            @default(ACTIVE)
   /// The branch every legacy record was moved to; a workspace always has one.
-  isDefault      Boolean      @default(false)
-  createdAt      DateTime     @default(now())
-  updatedAt      DateTime     @updatedAt
-  organization   Organization @relation(fields: [organizationId], references: [id])
-  manager        User?        @relation("BranchManager", fields: [managerUserId], references: [id])
+  isDefault      Boolean                 @default(false)
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+  organization   Organization            @relation(fields: [organizationId], references: [id])
+  manager        User?                   @relation("BranchManager", fields: [managerUserId], references: [id])
   staff          BranchStaff[]
   batches        Batch[]
   movements      StockMovement[]
@@ -200,14 +293,16 @@ model Branch {
   auditLogs      AuditLog[]
   importJobs     ImportJob[]
   invitations    InvitationBranch[]
-  transfersOut   StockTransfer[] @relation("TransferSource")
-  transfersIn    StockTransfer[] @relation("TransferDestination")
+  transfersOut   StockTransfer[]         @relation("TransferSource")
+  transfersIn    StockTransfer[]         @relation("TransferDestination")
 
   @@unique([organizationId, code])
   @@index([organizationId, status])
 }
 
-/** Which staff members may work in a branch. */
+/**
+ * Which staff members may work in a branch.
+ */
 model BranchStaff {
   branchId  String
   userId    String
@@ -219,7 +314,9 @@ model BranchStaff {
   @@index([userId])
 }
 
-/** Editable defaults: what a role may do in this organisation. */
+/**
+ * Editable defaults: what a role may do in this organisation.
+ */
 model RolePermission {
   organizationId String
   role           Role
@@ -231,7 +328,9 @@ model RolePermission {
   @@index([organizationId, role])
 }
 
-/** Per-member exception to the role defaults. */
+/**
+ * Per-member exception to the role defaults.
+ */
 model MemberPermission {
   organizationId String
   userId         String
@@ -247,7 +346,7 @@ model MemberPermission {
 }
 
 model Product {
-  id               String             @id @default(cuid())
+  id               String              @id @default(cuid())
   organizationId   String
   name             String
   normalizedName   String
@@ -262,13 +361,13 @@ model Product {
   /// Pharmacy internal stock keeping unit. Optional and unique per pharmacy.
   sku              String?
   description      String?
-  reorderThreshold Decimal?          @db.Decimal(14, 3)
-  active           Boolean           @default(true)
+  reorderThreshold Decimal?            @db.Decimal(14, 3)
+  active           Boolean             @default(true)
   /// Seeded by the onboarding "explore with sample data" option so the UI can label it.
-  isSample         Boolean           @default(false)
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
-  organization     Organization      @relation(fields: [organizationId], references: [id])
+  isSample         Boolean             @default(false)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  organization     Organization        @relation(fields: [organizationId], references: [id])
   batches          Batch[]
   receiptLines     StockReceiptLine[]
   saleLines        SaleLine[]
@@ -281,25 +380,25 @@ model Product {
 }
 
 model Batch {
-  id             String         @id @default(cuid())
-  organizationId String
-  productId      String
+  id               String              @id @default(cuid())
+  organizationId   String
+  productId        String
   /// Stock sits in exactly one branch. The same medicine can hold a batch per
   /// branch, and no query may add quantities across branches.
-  branchId       String
-  batchNumber    String?
-  expiryDate     DateTime?
-  unit           String
-  unitCost       Decimal?       @db.Decimal(14, 2)
-  sellingPrice   Decimal?       @db.Decimal(14, 2)
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
-  organization    Organization   @relation(fields: [organizationId], references: [id])
-  product         Product        @relation(fields: [productId], references: [id])
-  branch          Branch         @relation(fields: [branchId], references: [id])
-  balance         BatchBalance?
-  movements       StockMovement[]
-  saleLines       SaleLine[]
+  branchId         String
+  batchNumber      String?
+  expiryDate       DateTime?
+  unit             String
+  unitCost         Decimal?            @db.Decimal(14, 2)
+  sellingPrice     Decimal?            @db.Decimal(14, 2)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  organization     Organization        @relation(fields: [organizationId], references: [id])
+  product          Product             @relation(fields: [productId], references: [id])
+  branch           Branch              @relation(fields: [branchId], references: [id])
+  balance          BatchBalance?
+  movements        StockMovement[]
+  saleLines        SaleLine[]
   transferLinesOut StockTransferLine[] @relation("TransferSourceBatch")
   transferLinesIn  StockTransferLine[] @relation("TransferDestinationBatch")
 
@@ -313,23 +412,23 @@ model Batch {
 }
 
 model StockMovement {
-  id              String       @id @default(cuid())
-  organizationId  String
-  branchId        String
-  batchId         String
-  type            MovementType
-  quantityDelta   Decimal      @db.Decimal(14, 3)
+  id               String       @id @default(cuid())
+  organizationId   String
+  branchId         String
+  batchId          String
+  type             MovementType
+  quantityDelta    Decimal      @db.Decimal(14, 3)
   /// Balance before and after the movement, captured atomically with the change.
-  previousQuantity Decimal?    @db.Decimal(14, 3)
-  newQuantity     Decimal?     @db.Decimal(14, 3)
-  reason          String?
-  actorId         String?
-  idempotencyKey  String
-  reversalOfId    String?
-  occurredAt      DateTime     @default(now())
-  organization    Organization @relation(fields: [organizationId], references: [id])
-  branch          Branch       @relation(fields: [branchId], references: [id])
-  batch           Batch        @relation(fields: [batchId], references: [id])
+  previousQuantity Decimal?     @db.Decimal(14, 3)
+  newQuantity      Decimal?     @db.Decimal(14, 3)
+  reason           String?
+  actorId          String?
+  idempotencyKey   String
+  reversalOfId     String?
+  occurredAt       DateTime     @default(now())
+  organization     Organization @relation(fields: [organizationId], references: [id])
+  branch           Branch       @relation(fields: [branchId], references: [id])
+  batch            Batch        @relation(fields: [batchId], references: [id])
 
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, batchId, occurredAt])
@@ -343,7 +442,7 @@ model BatchBalance {
   quantity       Decimal      @db.Decimal(14, 3)
   version        Int          @default(1)
   updatedAt      DateTime     @updatedAt
-  organization    Organization @relation(fields: [organizationId], references: [id])
+  organization   Organization @relation(fields: [organizationId], references: [id])
   batch          Batch        @relation(fields: [batchId], references: [id])
 
   @@index([organizationId])
@@ -402,72 +501,72 @@ model StockReceiptLine {
 }
 
 model StockCount {
-  id              String   @id @default(cuid())
-  organizationId  String
-  branchId        String
-  status          String   @default("DRAFT")
-  scope           String   @default("ALL")
-  startedAt       DateTime @default(now())
-  closedAt        DateTime?
-  counterId       String?
-  approverId      String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-  branch          Branch   @relation(fields: [branchId], references: [id])
-  lines           StockCountLine[]
+  id             String           @id @default(cuid())
+  organizationId String
+  branchId       String
+  status         String           @default("DRAFT")
+  scope          String           @default("ALL")
+  startedAt      DateTime         @default(now())
+  closedAt       DateTime?
+  counterId      String?
+  approverId     String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  branch         Branch           @relation(fields: [branchId], references: [id])
+  lines          StockCountLine[]
 
   @@index([organizationId, status])
   @@index([organizationId, branchId, startedAt])
 }
 
 model StockCountLine {
-  id               String  @id @default(cuid())
+  id               String     @id @default(cuid())
   countId          String
   batchId          String?
   productId        String?
-  recordedQuantity Decimal? @db.Decimal(14, 3)
-  countedQuantity Decimal  @db.Decimal(14, 3)
-  variance         Decimal? @db.Decimal(14, 3)
+  recordedQuantity Decimal?   @db.Decimal(14, 3)
+  countedQuantity  Decimal    @db.Decimal(14, 3)
+  variance         Decimal?   @db.Decimal(14, 3)
   note             String?
-  versionAtCount  DateTime @default(now())
-  count           StockCount @relation(fields: [countId], references: [id])
+  versionAtCount   DateTime   @default(now())
+  count            StockCount @relation(fields: [countId], references: [id])
 
   @@index([countId])
 }
 
 model NotificationPreference {
-  organizationId          String   @id
-  inAppEnabled            Boolean  @default(true)
-  emailEnabled            Boolean  @default(false)
-  expiryRemindersEnabled  Boolean  @default(true)
-  saleNotificationsEnabled Boolean @default(false)
-  reminderLeadDays        Int      @default(90)
+  organizationId           String       @id
+  inAppEnabled             Boolean      @default(true)
+  emailEnabled             Boolean      @default(false)
+  expiryRemindersEnabled   Boolean      @default(true)
+  saleNotificationsEnabled Boolean      @default(false)
+  reminderLeadDays         Int          @default(90)
   /// Deprecated: milestone reminders (90/60/30/7/0 days) ignore the interval.
-  reminderIntervalDays    Int      @default(7)
-  dailyReportEnabled      Boolean  @default(false)
+  reminderIntervalDays     Int          @default(7)
+  dailyReportEnabled       Boolean      @default(false)
   /// When true the daily report is produced per branch instead of consolidated.
-  dailyReportPerBranch    Boolean  @default(false)
+  dailyReportPerBranch     Boolean      @default(false)
   /// Local delivery time in HH:mm, evaluated in `dailyReportTimezone`.
-  dailyReportTime         String   @default("20:00")
+  dailyReportTime          String       @default("20:00")
   /// Reporting timezone; falls back to the organisation timezone when null.
-  dailyReportTimezone     String?
-  updatedAt               DateTime @updatedAt
-  createdAt               DateTime @default(now())
-  organization            Organization @relation(fields: [organizationId], references: [id])
+  dailyReportTimezone      String?
+  updatedAt                DateTime     @updatedAt
+  createdAt                DateTime     @default(now())
+  organization             Organization @relation(fields: [organizationId], references: [id])
 }
 
 model NotificationRecipient {
-  id             String   @id @default(cuid())
+  id             String       @id @default(cuid())
   organizationId String
   /// Optional: limits this recipient to one branch's alerts.
   branchId       String?
   email          String
   name           String?
-  active         Boolean  @default(true)
-  receivesExpiry Boolean  @default(true)
-  receivesSales  Boolean  @default(false)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  active         Boolean      @default(true)
+  receivesExpiry Boolean      @default(true)
+  receivesSales  Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id])
   branch         Branch?      @relation(fields: [branchId], references: [id])
 
@@ -476,21 +575,21 @@ model NotificationRecipient {
 }
 
 model Notification {
-  id             String   @id @default(cuid())
+  id             String                 @id @default(cuid())
   organizationId String
   /// The branch the alert belongs to; null for organisation-wide notices.
   branchId       String?
   type           String
   title          String
   body           String
-  severity       String   @default("info")
+  severity       String                 @default("info")
   productId      String?
   batchId        String?
   dedupeKey      String
   metadata       Json?
-  createdAt      DateTime @default(now())
-  organization   Organization @relation(fields: [organizationId], references: [id])
-  branch         Branch?      @relation(fields: [branchId], references: [id])
+  createdAt      DateTime               @default(now())
+  organization   Organization           @relation(fields: [organizationId], references: [id])
+  branch         Branch?                @relation(fields: [branchId], references: [id])
   reads          NotificationRead[]
   deliveries     NotificationDelivery[]
 
@@ -501,7 +600,7 @@ model Notification {
 model NotificationRead {
   notificationId String
   userId         String
-  readAt         DateTime @default(now())
+  readAt         DateTime     @default(now())
   notification   Notification @relation(fields: [notificationId], references: [id])
 
   @@id([notificationId, userId])
@@ -509,18 +608,18 @@ model NotificationRead {
 }
 
 model NotificationDelivery {
-  id             String   @id @default(cuid())
+  id             String       @id @default(cuid())
   organizationId String
   notificationId String
   recipient      String
-  status         String   @default("PENDING")
-  attempts       Int      @default(0)
+  status         String       @default("PENDING")
+  attempts       Int          @default(0)
   lastError      String?
   lastAttemptAt  DateTime?
   nextAttemptAt  DateTime?
   sentAt         DateTime?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
   organization   Organization @relation(fields: [organizationId], references: [id])
   notification   Notification @relation(fields: [notificationId], references: [id])
 
@@ -530,37 +629,37 @@ model NotificationDelivery {
 }
 
 model Sale {
-  id              String     @id @default(cuid())
-  organizationId  String
+  id             String       @id @default(cuid())
+  organizationId String
   /// Every sale is booked against the branch that sold it.
-  branchId        String
-  reference       String
-  status          SaleStatus @default(COMPLETED)
-  occurredAt      DateTime   @default(now())
-  actorId         String?
-  customerName    String?
-  note            String?
-  idempotencyKey  String
+  branchId       String
+  reference      String
+  status         SaleStatus   @default(COMPLETED)
+  occurredAt     DateTime     @default(now())
+  actorId        String?
+  customerName   String?
+  note           String?
+  idempotencyKey String
   /// Sum of line quantity x unit price before discounts.
-  subtotal        Decimal    @db.Decimal(14, 2)
-  discountTotal   Decimal    @default(0) @db.Decimal(14, 2)
+  subtotal       Decimal      @db.Decimal(14, 2)
+  discountTotal  Decimal      @default(0) @db.Decimal(14, 2)
   /// Sum of refunds recorded against the sale.
-  refundTotal     Decimal    @default(0) @db.Decimal(14, 2)
+  refundTotal    Decimal      @default(0) @db.Decimal(14, 2)
   /// Subtotal minus discounts. Sales revenue, never profit.
-  revenue         Decimal    @db.Decimal(14, 2)
+  revenue        Decimal      @db.Decimal(14, 2)
   /// Sum of known batch costs. Null when a line has no recorded cost.
-  costTotal       Decimal?   @db.Decimal(14, 2)
+  costTotal      Decimal?     @db.Decimal(14, 2)
   /// Revenue minus refunds minus cost. Null when cost is incomplete.
-  grossProfit     Decimal?   @db.Decimal(14, 2)
-  unitCount       Decimal    @default(0) @db.Decimal(14, 3)
-  voidedAt        DateTime?
-  voidedById      String?
-  createdAt       DateTime   @default(now())
-  updatedAt       DateTime   @updatedAt
-  organization    Organization @relation(fields: [organizationId], references: [id])
-  branch          Branch       @relation(fields: [branchId], references: [id])
-  lines           SaleLine[]
-  returns         SaleReturn[]
+  grossProfit    Decimal?     @db.Decimal(14, 2)
+  unitCount      Decimal      @default(0) @db.Decimal(14, 3)
+  voidedAt       DateTime?
+  voidedById     String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  branch         Branch       @relation(fields: [branchId], references: [id])
+  lines          SaleLine[]
+  returns        SaleReturn[]
 
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, occurredAt])
@@ -569,20 +668,20 @@ model Sale {
 }
 
 model SaleLine {
-  id               String   @id @default(cuid())
+  id               String           @id @default(cuid())
   saleId           String
   productId        String
   batchId          String
-  quantity         Decimal  @db.Decimal(14, 3)
-  returnedQuantity Decimal  @default(0) @db.Decimal(14, 3)
-  unitPrice        Decimal  @db.Decimal(14, 2)
-  discount         Decimal  @default(0) @db.Decimal(14, 2)
-  lineTotal        Decimal  @db.Decimal(14, 2)
-  unitCost         Decimal? @db.Decimal(14, 2)
-  costTotal        Decimal? @db.Decimal(14, 2)
-  sale             Sale     @relation(fields: [saleId], references: [id])
-  product          Product  @relation(fields: [productId], references: [id])
-  batch            Batch    @relation(fields: [batchId], references: [id])
+  quantity         Decimal          @db.Decimal(14, 3)
+  returnedQuantity Decimal          @default(0) @db.Decimal(14, 3)
+  unitPrice        Decimal          @db.Decimal(14, 2)
+  discount         Decimal          @default(0) @db.Decimal(14, 2)
+  lineTotal        Decimal          @db.Decimal(14, 2)
+  unitCost         Decimal?         @db.Decimal(14, 2)
+  costTotal        Decimal?         @db.Decimal(14, 2)
+  sale             Sale             @relation(fields: [saleId], references: [id])
+  product          Product          @relation(fields: [productId], references: [id])
+  batch            Batch            @relation(fields: [batchId], references: [id])
   returnLines      SaleReturnLine[]
 
   @@index([saleId])
@@ -591,18 +690,18 @@ model SaleLine {
 }
 
 model SaleReturn {
-  id             String   @id @default(cuid())
+  id             String           @id @default(cuid())
   organizationId String
   saleId         String
-  amount         Decimal  @db.Decimal(14, 2)
-  quantity       Decimal  @db.Decimal(14, 3)
+  amount         Decimal          @db.Decimal(14, 2)
+  quantity       Decimal          @db.Decimal(14, 3)
   reason         String?
   actorId        String?
   idempotencyKey String
-  occurredAt     DateTime @default(now())
-  createdAt      DateTime @default(now())
-  organization   Organization @relation(fields: [organizationId], references: [id])
-  sale           Sale     @relation(fields: [saleId], references: [id])
+  occurredAt     DateTime         @default(now())
+  createdAt      DateTime         @default(now())
+  organization   Organization     @relation(fields: [organizationId], references: [id])
+  sale           Sale             @relation(fields: [saleId], references: [id])
   lines          SaleReturnLine[]
 
   @@unique([organizationId, idempotencyKey])
@@ -611,20 +710,20 @@ model SaleReturn {
 }
 
 model SaleReturnLine {
-  id         String   @id @default(cuid())
+  id         String     @id @default(cuid())
   returnId   String
   saleLineId String
-  quantity   Decimal  @db.Decimal(14, 3)
-  amount     Decimal  @db.Decimal(14, 2)
+  quantity   Decimal    @db.Decimal(14, 3)
+  amount     Decimal    @db.Decimal(14, 2)
   return     SaleReturn @relation(fields: [returnId], references: [id])
-  saleLine   SaleLine @relation(fields: [saleLineId], references: [id])
+  saleLine   SaleLine   @relation(fields: [saleLineId], references: [id])
 
   @@index([returnId])
   @@index([saleLineId])
 }
 
 model AuditLog {
-  id             String   @id @default(cuid())
+  id             String       @id @default(cuid())
   organizationId String
   branchId       String?
   actorId        String?
@@ -632,9 +731,9 @@ model AuditLog {
   entityType     String
   entityId       String?
   metadata       Json?
-  createdAt      DateTime @default(now())
+  createdAt      DateTime     @default(now())
   organization   Organization @relation(fields: [organizationId], references: [id])
-  branch         Branch?  @relation(fields: [branchId], references: [id])
+  branch         Branch?      @relation(fields: [branchId], references: [id])
 
   @@index([organizationId, createdAt])
   @@index([organizationId, branchId, createdAt])
@@ -643,31 +742,31 @@ model AuditLog {
 }
 
 model ImportJob {
-  id             String   @id @default(cuid())
+  id             String         @id @default(cuid())
   organizationId String
   branchId       String?
   type           String
   filename       String
-  status         String   @default("VALIDATED")
-  totalRows      Int      @default(0)
-  validRows      Int      @default(0)
-  invalidRows    Int      @default(0)
-  duplicateRows  Int      @default(0)
-  importedRows   Int      @default(0)
-  failedRows     Int      @default(0)
+  status         String         @default("VALIDATED")
+  totalRows      Int            @default(0)
+  validRows      Int            @default(0)
+  invalidRows    Int            @default(0)
+  duplicateRows  Int            @default(0)
+  importedRows   Int            @default(0)
+  failedRows     Int            @default(0)
   createdById    String?
   summary        Json?
-  createdAt      DateTime @default(now())
+  createdAt      DateTime       @default(now())
   completedAt    DateTime?
-  organization   Organization @relation(fields: [organizationId], references: [id])
-  branch         Branch?  @relation(fields: [branchId], references: [id])
+  organization   Organization   @relation(fields: [organizationId], references: [id])
+  branch         Branch?        @relation(fields: [branchId], references: [id])
   rows           ImportJobRow[]
 
   @@index([organizationId, createdAt])
 }
 
 model ImportJobRow {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   jobId     String
   rowNumber Int
   status    String
@@ -681,39 +780,41 @@ model ImportJobRow {
 }
 
 model AuthSession {
-  id                  String    @id @default(cuid())
+  id                  String       @id @default(cuid())
   userId              String
   organisationId      String?
-  refreshTokenHash    String    @unique
+  /// Separates customer workspace sessions from platform-admin sessions.
+  scope               SessionScope @default(WORKSPACE)
+  refreshTokenHash    String       @unique
   expiresAt           DateTime
   revokedAt           DateTime?
   replacedBySessionId String?
   userAgent           String?
   ipAddress           String?
-  createdAt           DateTime  @default(now())
-  lastUsedAt          DateTime  @default(now())
-  user                User      @relation(fields: [userId], references: [id])
+  createdAt           DateTime     @default(now())
+  lastUsedAt          DateTime     @default(now())
+  user                User         @relation(fields: [userId], references: [id])
 
   @@index([userId, revokedAt])
   @@index([expiresAt])
 }
 
 model PendingRegistration {
-  id                   String   @id @default(cuid())
+  id                   String    @id @default(cuid())
   name                 String
-  email                String   @unique
+  email                String    @unique
   phone                String?
   passwordHash         String
   termsAcceptedAt      DateTime
   verificationCodeHash String
   codeExpiresAt        DateTime
-  attempts             Int      @default(0)
-  resendCount          Int      @default(0)
-  lastSentAt           DateTime @default(now())
+  attempts             Int       @default(0)
+  resendCount          Int       @default(0)
+  lastSentAt           DateTime  @default(now())
   verifiedAt           DateTime?
   userId               String?
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
   @@index([phone])
   @@index([codeExpiresAt])
@@ -733,23 +834,23 @@ model PasswordReset {
 }
 
 model StaffInvitation {
-  id             String           @id @default(cuid())
+  id             String             @id @default(cuid())
   organizationId String
   email          String?
   phone          String?
   role           Role
-  status         InvitationStatus @default(PENDING)
-  tokenHash      String           @unique
+  status         InvitationStatus   @default(PENDING)
+  tokenHash      String             @unique
   expiresAt      DateTime
   invitedById    String
   acceptedById   String?
   acceptedAt     DateTime?
   /// How many times the invitation email has been sent.
-  resendCount    Int              @default(0)
+  resendCount    Int                @default(0)
   lastSentAt     DateTime?
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
-  organization   Organization     @relation(fields: [organizationId], references: [id])
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  organization   Organization       @relation(fields: [organizationId], references: [id])
   branches       InvitationBranch[]
 
   @@index([organizationId, status])
@@ -773,12 +874,12 @@ model OnboardingProgress {
  * when it is received, so the same units are never counted twice.
  */
 model StockTransfer {
-  id             String         @id @default(cuid())
+  id             String              @id @default(cuid())
   organizationId String
   reference      String
   fromBranchId   String
   toBranchId     String
-  status         TransferStatus @default(DRAFT)
+  status         TransferStatus      @default(DRAFT)
   note           String?
   requestedById  String?
   approvedById   String?
@@ -790,11 +891,11 @@ model StockTransfer {
   dispatchedAt   DateTime?
   receivedAt     DateTime?
   closedAt       DateTime?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
-  organization   Organization   @relation(fields: [organizationId], references: [id])
-  fromBranch     Branch         @relation("TransferSource", fields: [fromBranchId], references: [id])
-  toBranch       Branch         @relation("TransferDestination", fields: [toBranchId], references: [id])
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+  organization   Organization        @relation(fields: [organizationId], references: [id])
+  fromBranch     Branch              @relation("TransferSource", fields: [fromBranchId], references: [id])
+  toBranch       Branch              @relation("TransferDestination", fields: [toBranchId], references: [id])
   lines          StockTransferLine[]
 
   @@unique([organizationId, reference])
@@ -804,16 +905,16 @@ model StockTransfer {
 }
 
 model StockTransferLine {
-  id                 String   @id @default(cuid())
+  id                 String        @id @default(cuid())
   transferId         String
   productId          String
   sourceBatchId      String
   /// The batch created at the destination when the transfer is dispatched.
   destinationBatchId String?
-  quantity           Decimal  @db.Decimal(14, 3)
-  receivedQuantity   Decimal  @default(0) @db.Decimal(14, 3)
+  quantity           Decimal       @db.Decimal(14, 3)
+  receivedQuantity   Decimal       @default(0) @db.Decimal(14, 3)
   /// Units that arrived short or damaged, excluded from the received count.
-  damagedQuantity    Decimal  @default(0) @db.Decimal(14, 3)
+  damagedQuantity    Decimal       @default(0) @db.Decimal(14, 3)
   transfer           StockTransfer @relation(fields: [transferId], references: [id])
   product            Product       @relation(fields: [productId], references: [id])
   sourceBatch        Batch         @relation("TransferSourceBatch", fields: [sourceBatchId], references: [id])
@@ -824,13 +925,290 @@ model StockTransferLine {
   @@index([destinationBatchId])
 }
 
-/** Branch choices attached to a pending staff invitation. */
+/**
+ * Branch choices attached to a pending staff invitation.
+ */
 model InvitationBranch {
   invitationId String
   branchId     String
   invitation   StaffInvitation @relation(fields: [invitationId], references: [id])
-  branch       Branch         @relation(fields: [branchId], references: [id])
+  branch       Branch          @relation(fields: [branchId], references: [id])
 
   @@id([invitationId, branchId])
   @@index([branchId])
+}
+
+// ---------------------------------------------------------------------------
+// Platform administration
+// ---------------------------------------------------------------------------
+
+/**
+ * A staff account that may use the platform-admin application. It is always
+ * backed by a normal User row (the password and session machinery is shared),
+ * but platform access is granted only through this record. Removing it ends
+ * platform access without touching the user's workspace membership.
+ */
+model PlatformAdmin {
+  id            String              @id @default(cuid())
+  userId        String              @unique
+  role          PlatformRole        @default(READ_ONLY_ADMIN)
+  status        PlatformAdminStatus @default(ACTIVE)
+  createdById   String?
+  lastLoginAt   DateTime?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  user          User                @relation(fields: [userId], references: [id])
+  otpChallenges PlatformAdminOtp[]
+
+  @@index([role, status])
+}
+
+/**
+ * The second factor for platform sign-in: a short-lived email one-time code.
+ * The challenge token returned after the password step is stored only as a hash,
+ * exactly like a refresh token, so a database leak cannot replay it.
+ */
+model PlatformAdminOtp {
+  id              String        @id @default(cuid())
+  platformAdminId String
+  tokenHash       String        @unique
+  codeHash        String
+  expiresAt       DateTime
+  attempts        Int           @default(0)
+  resendCount     Int           @default(0)
+  lastSentAt      DateTime      @default(now())
+  consumedAt      DateTime?
+  createdAt       DateTime      @default(now())
+  platformAdmin   PlatformAdmin @relation(fields: [platformAdminId], references: [id])
+
+  @@index([platformAdminId, consumedAt])
+  @@index([expiresAt])
+}
+
+/**
+ * A time-limited invitation to create a second platform administrator.
+ */
+model PlatformAdminInvitation {
+  id             String                   @id @default(cuid())
+  email          String
+  role           PlatformRole
+  status         PlatformInvitationStatus @default(PENDING)
+  tokenHash      String                   @unique
+  expiresAt      DateTime
+  invitedById    String?
+  acceptedUserId String?
+  acceptedAt     DateTime?
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+
+  @@index([email, status])
+  @@index([expiresAt])
+}
+
+/**
+ * Platform-level audit trail. Unlike AuditLog it is not owned by a workspace.
+ */
+model PlatformAuditLog {
+  id              String   @id @default(cuid())
+  platformAdminId String?
+  actorEmail      String?
+  action          String
+  entityType      String
+  entityId        String?
+  metadata        Json?
+  ipAddress       String?
+  userAgent       String?
+  createdAt       DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([platformAdminId, createdAt])
+  @@index([entityType, entityId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Plans, features, subscriptions and entitlements
+// ---------------------------------------------------------------------------
+
+model Plan {
+  id            String         @id @default(cuid())
+  name          String
+  code          String         @unique
+  description   String?
+  status        PlanStatus     @default(DRAFT)
+  currency      String         @default("NGN")
+  monthlyPrice  Decimal?       @db.Decimal(14, 2)
+  yearlyPrice   Decimal?       @db.Decimal(14, 2)
+  trialDays     Int            @default(0)
+  isPublic      Boolean        @default(true)
+  sortOrder     Int            @default(0)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  features      PlanFeature[]
+  subscriptions Subscription[]
+
+  @@index([status, sortOrder])
+}
+
+model Feature {
+  id          String                        @id @default(cuid())
+  key         String                        @unique
+  name        String
+  description String?
+  group       String?
+  createdAt   DateTime                      @default(now())
+  updatedAt   DateTime                      @updatedAt
+  plans       PlanFeature[]
+  overrides   OrganisationFeatureOverride[]
+
+  @@index([group, name])
+}
+
+model PlanFeature {
+  planId        String
+  featureId     String
+  enabled       Boolean  @default(true)
+  limitValue    Int?
+  configuration Json?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  plan          Plan     @relation(fields: [planId], references: [id])
+  feature       Feature  @relation(fields: [featureId], references: [id])
+
+  @@id([planId, featureId])
+  @@index([featureId])
+}
+
+/**
+ * A subscription record only. Payment-provider identifiers are reserved for a
+ * later integration; nothing here charges a card or calls a PSP.
+ */
+model Subscription {
+  id                     String             @id @default(cuid())
+  organizationId         String
+  planId                 String?
+  status                 SubscriptionStatus @default(ACTIVE)
+  billingInterval        BillingInterval    @default(MONTHLY)
+  currency               String             @default("NGN")
+  amount                 Decimal?           @db.Decimal(14, 2)
+  startedAt              DateTime           @default(now())
+  currentPeriodStart     DateTime?
+  currentPeriodEnd       DateTime?
+  trialEndsAt            DateTime?
+  cancelledAt            DateTime?
+  endedAt                DateTime?
+  notes                  String?
+  provider               String?
+  providerCustomerId     String?
+  providerSubscriptionId String?
+  createdById            String?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+  organization           Organization       @relation(fields: [organizationId], references: [id])
+  plan                   Plan?              @relation(fields: [planId], references: [id])
+
+  @@index([organizationId, status])
+  @@index([status, currentPeriodEnd])
+  @@index([planId])
+}
+
+/**
+ * A platform grant or denial that wins over the plan's feature defaults.
+ */
+model OrganisationFeatureOverride {
+  organizationId String
+  featureId      String
+  enabled        Boolean      @default(true)
+  limitValue     Int?
+  note           String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  feature        Feature      @relation(fields: [featureId], references: [id])
+
+  @@id([organizationId, featureId])
+  @@index([featureId])
+}
+
+// ---------------------------------------------------------------------------
+// Announcements
+// ---------------------------------------------------------------------------
+
+model Announcement {
+  id          String                     @id @default(cuid())
+  title       String
+  body        String
+  status      AnnouncementStatus         @default(DRAFT)
+  audience    AnnouncementAudience       @default(ALL_ORGANISATIONS)
+  publishAt   DateTime?
+  expiresAt   DateTime?
+  isPinned    Boolean                    @default(false)
+  createdById String?
+  createdAt   DateTime                   @default(now())
+  updatedAt   DateTime                   @updatedAt
+  targets     AnnouncementOrganisation[]
+  reads       AnnouncementRead[]
+
+  @@index([status, publishAt])
+  @@index([audience, status])
+}
+
+model AnnouncementOrganisation {
+  announcementId String
+  organizationId String
+  announcement   Announcement @relation(fields: [announcementId], references: [id])
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  @@id([announcementId, organizationId])
+  @@index([organizationId])
+}
+
+model AnnouncementRead {
+  announcementId String
+  organizationId String
+  userId         String
+  readAt         DateTime     @default(now())
+  announcement   Announcement @relation(fields: [announcementId], references: [id])
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  user           User         @relation(fields: [userId], references: [id])
+
+  @@id([announcementId, userId])
+  @@index([organizationId, readAt])
+  @@index([userId])
+}
+
+// ---------------------------------------------------------------------------
+// Support
+// ---------------------------------------------------------------------------
+
+model SupportTicket {
+  id                      String                @id @default(cuid())
+  organizationId          String?
+  subject                 String
+  description             String
+  status                  SupportTicketStatus   @default(OPEN)
+  priority                SupportTicketPriority @default(NORMAL)
+  createdByUserId         String?
+  assigneePlatformAdminId String?
+  closedAt                DateTime?
+  createdAt               DateTime              @default(now())
+  updatedAt               DateTime              @updatedAt
+  organization            Organization?         @relation(fields: [organizationId], references: [id])
+  notes                   SupportTicketNote[]
+
+  @@index([status, priority, createdAt])
+  @@index([organizationId, createdAt])
+}
+
+model SupportTicketNote {
+  id                    String        @id @default(cuid())
+  ticketId              String
+  authorUserId          String?
+  authorPlatformAdminId String?
+  body                  String
+  /// Internal notes are visible to platform staff only, never to the customer.
+  isInternal            Boolean       @default(true)
+  createdAt             DateTime      @default(now())
+  ticket                SupportTicket @relation(fields: [ticketId], references: [id])
+
+  @@index([ticketId, createdAt])
 }
