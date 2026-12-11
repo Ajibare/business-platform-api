@@ -72,6 +72,12 @@ export const PLATFORM_PERMISSION_CATALOGUE: readonly PlatformPermissionDefinitio
     description: 'Create and edit plans and replace their entitlements.',
   },
   {
+    key: 'plans:delete',
+    group: 'Billing',
+    label: 'Delete plans',
+    description: 'Permanently delete plans that have no subscriptions.',
+  },
+  {
     key: 'features:read',
     group: 'Billing',
     label: 'View features',
@@ -165,7 +171,7 @@ export const PLATFORM_ROLE_PERMISSIONS: Record<
 > = {
   SUPER_ADMIN: PLATFORM_PERMISSION_KEYS,
   PLATFORM_ADMIN: PLATFORM_PERMISSION_KEYS.filter(
-    (key) => key !== 'administrators:manage',
+    (key) => key !== 'administrators:manage' && key !== 'plans:delete',
   ),
   SUPPORT_ADMIN: [
     'platform:dashboard:read',

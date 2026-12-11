@@ -206,7 +206,7 @@ tenant.
 | Refresh cookie | `psi_refresh`, path `/api/v1/auth` | `psi_admin_refresh`, path `/api/v1/admin/auth` |
 | Access TTL | 15 minutes | 10 minutes |
 | Refresh TTL | 30 days | 8 hours |
-| Second factor | Email code at registration | Email one-time code on every sign-in |
+| Second factor | Email code at registration | None (email and password only) |
 | Roles | OWNER, MANAGER, INVENTORY_STAFF, READ_ONLY | SUPER_ADMIN, PLATFORM_ADMIN, SUPPORT_ADMIN, BILLING_ADMIN, READ_ONLY_ADMIN |
 
 Platform guards reject a token whose scope is not `platform`, and the workspace
@@ -215,11 +215,11 @@ platform role's permission list and checks the suspended/active state on every
 request, so a role change or suspension takes effect immediately.
 
 Admin accounts are created only by `npm run admin:provision` or by a
-`SUPER_ADMIN` invitation; there is no public platform sign-up. OTP challenges
-expire after 10 minutes, allow five attempts, and enforce a 60-second resend
-cooldown and five resends. Invitations expire after seven days and are single
-use. Only `SUPER_ADMIN` may manage administrators, and the last active
-`SUPER_ADMIN` cannot be demoted or suspended.
+`SUPER_ADMIN` invitation; there is no public platform sign-up. Platform
+administrators sign in with email and password only; a successful password and
+active-account check issues the session immediately. Invitations expire after
+seven days and are single use. Only `SUPER_ADMIN` may manage administrators,
+and the last active `SUPER_ADMIN` cannot be demoted or suspended.
 
 Suspension is enforced for customer sessions as well:
 

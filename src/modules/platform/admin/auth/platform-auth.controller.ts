@@ -21,8 +21,6 @@ import {
 import {
   AcceptPlatformInvitationDto,
   PlatformSignInDto,
-  ResendPlatformOtpDto,
-  VerifyPlatformOtpDto,
 } from './platform-auth.dto';
 import {
   PlatformAuthService,
@@ -48,27 +46,9 @@ export class PlatformAuthController {
   async signIn(
     @Body() dto: PlatformSignInDto,
     @Req() request: PlatformAuthRequestLike,
-  ) {
-    return { data: await this.auth.signIn(dto, request) };
-  }
-
-  @Post('verify-otp')
-  @HttpCode(200)
-  async verifyOtp(
-    @Body() dto: VerifyPlatformOtpDto,
-    @Req() request: PlatformAuthRequestLike,
     @Res({ passthrough: true }) res: CookieResponse,
   ) {
-    return this.respond(res, await this.auth.verifyOtp(dto, request));
-  }
-
-  @Post('resend-otp')
-  @HttpCode(200)
-  async resendOtp(
-    @Body() dto: ResendPlatformOtpDto,
-    @Req() request: PlatformAuthRequestLike,
-  ) {
-    return { data: await this.auth.resendOtp(dto, request) };
+    return this.respond(res, await this.auth.signIn(dto, request));
   }
 
   @Post('refresh')

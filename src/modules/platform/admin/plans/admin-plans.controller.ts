@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -54,6 +55,15 @@ export class AdminPlansController {
     @Body() dto: UpdatePlanDto,
   ) {
     return this.plans.update(actor, id, dto);
+  }
+
+  @Delete(':id')
+  @RequirePlatformPermission('plans:delete')
+  remove(
+    @CurrentPlatformAdmin() actor: PlatformAdminActor,
+    @Param('id') id: string,
+  ) {
+    return this.plans.remove(actor, id);
   }
 
   @Put(':id/features')

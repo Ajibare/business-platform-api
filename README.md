@@ -57,11 +57,12 @@ cd ../business-platform-admin && npm install && npm run dev
 The seed reads `INITIAL_ADMIN_NAME`, `INITIAL_ADMIN_EMAIL` and
 `INITIAL_ADMIN_PASSWORD`; keep them only in `.env` and never commit the real
 password. Rotate it with `npm run admin:reset-password`, which also revokes
-active platform sessions and pending OTPs. Sign in at
-<http://localhost:3002/sign-in>. Email one-time codes and invitations use the
-configured email transport; with the development `log` transport the API prints
-the code/link and returns a `devCode`/`devInviteUrl` where applicable.
-Production requires a real transport.
+active platform sessions. Sign in at <http://localhost:3002/sign-in> with the
+email and password from `INITIAL_ADMIN_*`; password verification issues the
+session directly, with no email code step. Invitations use the configured email
+transport; with the development `log` transport the API prints the link and
+returns a `devInviteUrl` where applicable. Production requires a real
+transport.
 
 ## Database: Supabase PostgreSQL
 

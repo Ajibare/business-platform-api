@@ -1,9 +1,10 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, SubscriptionStatus } from '@prisma/client';
 import { PrismaService } from '../../../../database/prisma.service';
 import type { PlatformAdminActor } from '../platform-admin.types';
 import { PlatformAuditService } from '../platform-audit.service';
@@ -12,6 +13,8 @@ import {
   SetPlanFeaturesDto,
   UpdatePlanDto,
 } from '../dto/admin.dto';
+
+class SubscriptionReferenceError extends Error {}
 
 @Injectable()
 export class AdminPlansService {
@@ -149,6 +152,180 @@ export class AdminPlansService {
       }
       throw error;
     }
+  }
+
+  async remove(actor: PlatformAdminActor, id: string) {
+    const plan = await this.prisma.plan.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        name: true,
+        code: true,
+        status: true,
+        currency: true,
+        monthlyPrice: true,
+        yearlyPrice: true,
+        _count: { select: { subscriptions: true, features: true } },
+      },
+    });
+
+    if (!plan) {
+      await this.audit.record({
+        platformAdminId: actor.id,
+        actorEmail: actor.email,
+        action: 'PLAN_DELETE_BLOCKED',
+        entityType: 'Plan',
+        entityId: id,
+        metadata: { reason: 'NOT_FOUND' },
+      });
+      throw new NotFoundException({
+        code: 'NOT_FOUND',
+        message: 'Plan not found.',
+      });
+    }
+
+    if (plan._count.subscriptions > 0) {
+      const breakdown = await this.subscriptionBreakdown(
+        id,
+        plan._count.subscriptions,
+      );
+      await this.auditBlockedDelete(actor, plan, breakdown);
+      throw this.planHasSubscriptions(breakdown);
+    }
+
+    try {
+      const deleted = await this.prisma.$transaction(async (tx) => {
+        const subscriptions = await tx.subscription.count({
+          where: { planId: id },
+        });
+        if (subscriptions > 0) {
+          throw new SubscriptionReferenceError();
+        }
+
+        await tx.planFeature.deleteMany({ where: { planId: id } });
+        const removed = await tx.plan.delete({ where: { id } });
+
+        await this.audit.recordWith(tx, {
+          platformAdminId: actor.id,
+          actorEmail: actor.email,
+          action: 'PLAN_DELETED',
+          entityType: 'Plan',
+          entityId: id,
+          metadata: {
+            name: plan.name,
+            code: plan.code,
+            status: plan.status,
+            currency: plan.currency,
+            monthlyPrice: plan.monthlyPrice?.toString() ?? null,
+            yearlyPrice: plan.yearlyPrice?.toString() ?? null,
+            featureCount: plan._count.features,
+          },
+        });
+
+        return removed;
+      });
+      return { data: deleted };
+    } catch (error) {
+      if (
+        error instanceof SubscriptionReferenceError ||
+        (error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2003')
+      ) {
+        const breakdown = await this.subscriptionBreakdown(id);
+        await this.auditBlockedDelete(actor, plan, breakdown);
+        throw this.planHasSubscriptions(breakdown);
+      }
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2025'
+      ) {
+        throw new NotFoundException({
+          code: 'NOT_FOUND',
+          message: 'Plan not found.',
+        });
+      }
+      throw error;
+    }
+  }
+
+  private async auditBlockedDelete(
+    actor: PlatformAdminActor,
+    plan: {
+      id: string;
+      name: string;
+      code: string;
+      status: string;
+    },
+    breakdown: {
+      activeSubscriptions: number;
+      historicalSubscriptions: number;
+      totalSubscriptions: number;
+      canArchive: boolean;
+    },
+  ) {
+    await this.audit.record({
+      platformAdminId: actor.id,
+      actorEmail: actor.email,
+      action: 'PLAN_DELETE_BLOCKED',
+      entityType: 'Plan',
+      entityId: plan.id,
+      metadata: {
+        name: plan.name,
+        code: plan.code,
+        status: plan.status,
+        reason: 'SUBSCRIPTIONS_EXIST',
+        ...breakdown,
+      },
+    });
+  }
+
+  private async subscriptionBreakdown(planId: string, total?: number) {
+    const [activeSubscriptions, totalSubscriptions] = await Promise.all([
+      this.prisma.subscription.count({
+        where: {
+          planId,
+          status: {
+            in: [
+              SubscriptionStatus.TRIALING,
+              SubscriptionStatus.ACTIVE,
+              SubscriptionStatus.PAST_DUE,
+              SubscriptionStatus.PAUSED,
+            ],
+          },
+        },
+      }),
+      total === undefined
+        ? this.prisma.subscription.count({ where: { planId } })
+        : Promise.resolve(total),
+    ]);
+    return {
+      activeSubscriptions,
+      historicalSubscriptions: Math.max(0, totalSubscriptions - activeSubscriptions),
+      totalSubscriptions,
+      canArchive: true,
+    };
+  }
+
+  private planHasSubscriptions(details: {
+    activeSubscriptions: number;
+    historicalSubscriptions: number;
+    totalSubscriptions: number;
+    canArchive: boolean;
+  }) {
+    const activePart =
+      details.activeSubscriptions > 0
+        ? `${details.activeSubscriptions} active`
+        : null;
+    const historicalPart =
+      details.historicalSubscriptions > 0
+        ? `${details.historicalSubscriptions} historical`
+        : null;
+    const summary = [activePart, historicalPart].filter(Boolean).join(' and ');
+    return new ConflictException({
+      code: 'PLAN_HAS_SUBSCRIPTIONS',
+      message: `This plan cannot be permanently deleted because it has ${summary} subscription record${details.totalSubscriptions === 1 ? '' : 's'}. Deactivate or archive it instead so customer and billing history is preserved.`,
+      details,
+    });
   }
 
   async setFeatures(

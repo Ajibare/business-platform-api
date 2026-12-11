@@ -5,7 +5,6 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
-  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import {
@@ -16,7 +15,6 @@ import {
 import * as bcrypt from 'bcryptjs';
 import * as jwt from 'jsonwebtoken';
 import { PrismaService } from '../../../../database/prisma.service';
-import { EmailService } from '../../notifications/email.service';
 import { RateLimitService } from '../../auth/rate-limit.service';
 import { SessionService } from '../../auth/session.service';
 import {
@@ -29,12 +27,8 @@ import { describeRequest } from '../../auth/auth-context';
 import { platformJwtSecret } from '../../../../common/guards/platform-jwt-auth.guard';
 import {
   assessPassword,
-  generateOpaqueToken,
-  generateVerificationCode,
   hashSecret,
-  maskEmail,
   normalizeEmail,
-  safeEqual,
 } from '../../auth/auth.utils';
 import { PlatformAuditService } from '../platform-audit.service';
 import {
@@ -48,16 +42,10 @@ import type {
 import {
   PLATFORM_ACCESS_TOKEN_TTL_SECONDS,
   PLATFORM_REFRESH_TOKEN_TTL_MS,
-  PLATFORM_OTP_MAX_ATTEMPTS,
-  PLATFORM_OTP_MAX_RESENDS,
-  PLATFORM_OTP_RESEND_COOLDOWN_SECONDS,
-  PLATFORM_OTP_TTL_MINUTES,
 } from './platform-auth.constants';
 import {
   AcceptPlatformInvitationDto,
   PlatformSignInDto,
-  ResendPlatformOtpDto,
-  VerifyPlatformOtpDto,
 } from './platform-auth.dto';
 import {
   assertPlatformOrigin,
@@ -65,7 +53,6 @@ import {
 } from './platform-auth-context';
 
 const PLATFORM_SIGN_IN_LIMIT = { limit: 10, windowMs: 5 * 60 * 1000 };
-const PLATFORM_OTP_LIMIT = { limit: 12, windowMs: 15 * 60 * 1000 };
 const PLATFORM_INVITE_LIMIT = { limit: 6, windowMs: 15 * 60 * 1000 };
 
 interface ActiveAdmin {
@@ -109,28 +96,19 @@ export interface PlatformAuthResult {
 
 @Injectable()
 export class PlatformAuthService {
-  private readonly logger = new Logger(PlatformAuthService.name);
   private dummyHashPromise: Promise<string> | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly sessions: SessionService,
     private readonly rateLimit: RateLimitService,
-    private readonly email: EmailService,
     private readonly audit: PlatformAuditService,
   ) {}
 
   async signIn(
     dto: PlatformSignInDto,
     request: PlatformAuthRequestLike,
-  ): Promise<{
-    challengeToken: string;
-    email: string;
-    expiresInMinutes: number;
-    resendAvailableInSeconds: number;
-    remainingResends: number;
-    devCode?: string;
-  }> {
+  ): Promise<PlatformAuthResult> {
     assertPlatformOrigin(request);
     const email = normalizeEmail(dto.email);
     this.rateLimit.assertAllowed(
@@ -181,11 +159,6 @@ export class PlatformAuthService {
       });
     }
 
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { failedLoginAttempts: 0, lockedUntil: null },
-    });
-
     if (
       user.status !== UserStatus.ACTIVE ||
       user.platformAdmin.status !== PlatformAdminStatus.ACTIVE
@@ -193,151 +166,33 @@ export class PlatformAuthService {
       throw this.accountUnavailable(user.status, user.platformAdmin.status);
     }
 
+    const platformAdminId = user.platformAdmin.id;
+
     await this.prisma.platformAdminOtp.deleteMany({
-      where: { platformAdminId: user.platformAdmin.id, consumedAt: null },
+      where: { platformAdminId, consumedAt: null },
     });
 
-    const challengeToken = generateOpaqueToken();
-    const code = generateVerificationCode();
-    await this.prisma.platformAdminOtp.create({
-      data: {
-        platformAdminId: user.platformAdmin.id,
-        tokenHash: hashSecret(challengeToken),
-        codeHash: hashSecret(code),
-        expiresAt: new Date(
-          now.getTime() + PLATFORM_OTP_TTL_MINUTES * 60 * 1000,
-        ),
-        lastSentAt: now,
-      },
-    });
-
-    await this.sendOtpEmail(user.email, user.name, code);
-    await this.audit.record({
-      platformAdminId: user.platformAdmin.id,
-      actorEmail: user.email,
-      action: 'PLATFORM_ADMIN_OTP_SENT',
-      entityType: 'PlatformAdmin',
-      entityId: user.platformAdmin.id,
-      ...describeRequest(request),
-    });
-
-    return {
-      challengeToken,
-      email: maskEmail(email),
-      expiresInMinutes: PLATFORM_OTP_TTL_MINUTES,
-      resendAvailableInSeconds: PLATFORM_OTP_RESEND_COOLDOWN_SECONDS,
-      remainingResends: PLATFORM_OTP_MAX_RESENDS,
-      ...(this.otpPreviewEnabled() ? { devCode: code } : {}),
-    };
-  }
-
-  async verifyOtp(
-    dto: VerifyPlatformOtpDto,
-    request: PlatformAuthRequestLike,
-  ): Promise<PlatformAuthResult> {
-    assertPlatformOrigin(request);
-    this.rateLimit.assertAllowed(
-      `platform-otp:${this.clientKey(request)}`,
-      PLATFORM_OTP_LIMIT.limit,
-      PLATFORM_OTP_LIMIT.windowMs,
-      'Too many verification attempts. Request a new code and try again.',
-    );
-
-    const challenge = await this.prisma.platformAdminOtp.findUnique({
-      where: { tokenHash: hashSecret(dto.challengeToken) },
-      include: {
-        platformAdmin: {
-          include: {
-            user: {
-              select: {
-                id: true,
-                email: true,
-                name: true,
-                status: true,
-              },
-            },
-          },
-        },
-      },
-    });
-
-    if (!challenge || challenge.consumedAt) {
-      throw new BadRequestException({
-        code: 'INVALID_CHALLENGE',
-        message: 'This sign-in challenge is no longer valid. Start again.',
-      });
-    }
-
-    if (challenge.expiresAt.getTime() <= Date.now()) {
-      throw new BadRequestException({
-        code: 'CODE_EXPIRED',
-        message: 'That code has expired. Request a new one to continue.',
-      });
-    }
-
-    if (challenge.attempts >= PLATFORM_OTP_MAX_ATTEMPTS) {
-      throw new HttpException(
-        {
-          code: 'TOO_MANY_ATTEMPTS',
-          message: 'Too many incorrect codes. Start the sign-in again.',
-        },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-
-    const matches = safeEqual(hashSecret(dto.code.trim()), challenge.codeHash);
-    if (!matches) {
-      const attempts = challenge.attempts + 1;
-      await this.prisma.platformAdminOtp.update({
-        where: { id: challenge.id },
-        data: { attempts },
-      });
-      throw new BadRequestException({
-        code: 'INVALID_CODE',
-        message: 'That code is not correct. Check the six digits and try again.',
-        details: {
-          attemptsRemaining: Math.max(0, PLATFORM_OTP_MAX_ATTEMPTS - attempts),
-        },
-      });
-    }
-
-    if (
-      challenge.platformAdmin.status !== PlatformAdminStatus.ACTIVE ||
-      challenge.platformAdmin.user.status !== UserStatus.ACTIVE
-    ) {
-      throw new ForbiddenException({
-        code: 'PLATFORM_ACCESS_DENIED',
-        message: 'This platform administrator account is not active.',
-      });
-    }
-
-    const now = new Date();
     await this.prisma.$transaction(async (tx) => {
-      const claimed = await tx.platformAdminOtp.updateMany({
-        where: { id: challenge.id, consumedAt: null },
-        data: { consumedAt: now },
+      await tx.user.update({
+        where: { id: user.id },
+        data: { failedLoginAttempts: 0, lockedUntil: null },
       });
-      if (claimed.count === 0) {
-        throw new BadRequestException({
-          code: 'INVALID_CHALLENGE',
-          message: 'This sign-in challenge has already been used. Start again.',
-        });
-      }
       await tx.platformAdmin.update({
-        where: { id: challenge.platformAdminId },
+        where: { id: platformAdminId },
         data: { lastLoginAt: now },
       });
       await this.audit.recordWith(tx, {
-        platformAdminId: challenge.platformAdminId,
-        actorEmail: challenge.platformAdmin.user.email,
+        platformAdminId,
+        actorEmail: user.email,
         action: 'PLATFORM_ADMIN_SIGNED_IN',
         entityType: 'PlatformAdmin',
-        entityId: challenge.platformAdminId,
+        entityId: platformAdminId,
+        metadata: { method: 'password' },
         ...describeRequest(request),
       });
     });
 
-    const admin = await this.loadActiveAdmin(challenge.platformAdmin.userId);
+    const admin = await this.loadActiveAdmin(user.id);
     if (!admin) {
       throw new ForbiddenException({
         code: 'PLATFORM_ACCESS_DENIED',
@@ -345,105 +200,6 @@ export class PlatformAuthService {
       });
     }
     return this.issueSession(admin, request);
-  }
-
-  async resendOtp(
-    dto: ResendPlatformOtpDto,
-    request: PlatformAuthRequestLike,
-  ): Promise<{
-    sent: true;
-    expiresInMinutes: number;
-    resendAvailableInSeconds: number;
-    remainingResends: number;
-    devCode?: string;
-  }> {
-    assertPlatformOrigin(request);
-    this.rateLimit.assertAllowed(
-      `platform-otp-resend:${this.clientKey(request)}`,
-      PLATFORM_OTP_LIMIT.limit,
-      PLATFORM_OTP_LIMIT.windowMs,
-      'Too many code requests. Please wait a few minutes and try again.',
-    );
-
-    const challenge = await this.prisma.platformAdminOtp.findUnique({
-      where: { tokenHash: hashSecret(dto.challengeToken) },
-      include: {
-        platformAdmin: {
-          include: {
-            user: { select: { email: true, name: true, status: true } },
-          },
-        },
-      },
-    });
-
-    if (!challenge || challenge.consumedAt) {
-      throw new BadRequestException({
-        code: 'INVALID_CHALLENGE',
-        message: 'This sign-in challenge is no longer valid. Start again.',
-      });
-    }
-    if (
-      challenge.platformAdmin.status !== PlatformAdminStatus.ACTIVE ||
-      challenge.platformAdmin.user.status !== UserStatus.ACTIVE
-    ) {
-      throw new ForbiddenException({
-        code: 'PLATFORM_ACCESS_DENIED',
-        message: 'This platform administrator account is not active.',
-      });
-    }
-
-    const now = new Date();
-    const wait = Math.max(
-      0,
-      PLATFORM_OTP_RESEND_COOLDOWN_SECONDS -
-        Math.floor((now.getTime() - challenge.lastSentAt.getTime()) / 1000),
-    );
-    if (wait > 0) {
-      throw new HttpException(
-        {
-          code: 'CODE_JUST_SENT',
-          message: `Please wait ${wait} seconds before requesting another code.`,
-          retryAfterSeconds: wait,
-        },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-    if (challenge.resendCount >= PLATFORM_OTP_MAX_RESENDS) {
-      throw new HttpException(
-        {
-          code: 'TOO_MANY_RESENDS',
-          message: 'This challenge has requested too many codes. Start again.',
-        },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-
-    const code = generateVerificationCode();
-    await this.prisma.platformAdminOtp.update({
-      where: { id: challenge.id },
-      data: {
-        codeHash: hashSecret(code),
-        expiresAt: new Date(
-          now.getTime() + PLATFORM_OTP_TTL_MINUTES * 60 * 1000,
-        ),
-        attempts: 0,
-        resendCount: challenge.resendCount + 1,
-        lastSentAt: now,
-      },
-    });
-    await this.sendOtpEmail(
-      challenge.platformAdmin.user.email,
-      challenge.platformAdmin.user.name,
-      code,
-    );
-
-    return {
-      sent: true,
-      expiresInMinutes: PLATFORM_OTP_TTL_MINUTES,
-      resendAvailableInSeconds: PLATFORM_OTP_RESEND_COOLDOWN_SECONDS,
-      remainingResends: PLATFORM_OTP_MAX_RESENDS - (challenge.resendCount + 1),
-      ...(this.otpPreviewEnabled() ? { devCode: code } : {}),
-    };
   }
 
   async refresh(
@@ -703,36 +459,6 @@ export class PlatformAuthService {
         ? admin.lastLoginAt.toISOString()
         : null,
     };
-  }
-
-  private async sendOtpEmail(
-    email: string | null,
-    name: string | null,
-    code: string,
-  ): Promise<void> {
-    if (!email) return;
-    const sent = await this.email.sendTransactional({
-      to: email,
-      subject: 'Your platform administrator sign-in code',
-      text: [
-        `Hello${name ? ` ${name}` : ''},`,
-        '',
-        `Your platform administrator verification code is ${code}.`,
-        `It expires in ${PLATFORM_OTP_TTL_MINUTES} minutes. If you did not try to sign in, change your password and contact the platform owner.`,
-      ].join('\n'),
-    });
-    if (!sent) {
-      this.logger.warn(`Platform OTP email to ${maskEmail(email)} could not be delivered.`);
-    }
-    if (this.otpPreviewEnabled()) {
-      this.logger.log(`[dev] Platform OTP for ${maskEmail(email)}: ${code}`);
-    }
-  }
-
-  private otpPreviewEnabled(): boolean {
-    return (
-      process.env.NODE_ENV !== 'production' && this.email.activeTransport === 'log'
-    );
   }
 
   private clientKey(request: PlatformAuthRequestLike): string {

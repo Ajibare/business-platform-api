@@ -3,7 +3,6 @@ import {
   IsNotEmpty,
   IsString,
   Length,
-  Matches,
 } from 'class-validator';
 
 export class PlatformSignInDto {
@@ -15,22 +14,6 @@ export class PlatformSignInDto {
   @IsNotEmpty({ message: 'Enter your password.' })
   @Length(1, 200)
   password: string;
-}
-
-export class VerifyPlatformOtpDto {
-  @IsString()
-  @IsNotEmpty()
-  challengeToken: string;
-
-  @IsString()
-  @Matches(/^\d{6}$/, { message: 'Enter the six-digit code from your email.' })
-  code: string;
-}
-
-export class ResendPlatformOtpDto {
-  @IsString()
-  @IsNotEmpty()
-  challengeToken: string;
 }
 
 export class AcceptPlatformInvitationDto {
