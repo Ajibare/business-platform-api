@@ -1,0 +1,583 @@
+openapi: '3.1.0'
+info:
+  title: 'Pharmacy Stock Intelligence API'
+  version: '1.0'
+servers:
+  - url: 'http://localhost:3001/api/v1'
+  - url: 'https://api.example.com/api/v1'
+paths:
+  /api/v1/health:
+    get:
+      operationId: 'healthCheck'
+      summary: 'Health check'
+      tags:
+        - 'Health'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'OK'
+        '503':
+          description: 'Database unavailable'
+  /api/v1/health/ready:
+    get:
+      operationId: 'healthReady'
+      summary: 'Ready check'
+      tags:
+        - 'Health'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'OK'
+  /api/v1/auth/sign-in:
+    post:
+      operationId: 'workspaceSignIn'
+      summary: 'Workspace sign in'
+      tags:
+        - 'Authentication'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignInDto'
+      responses:
+        '200':
+          description: 'Auth result'
+        '401':
+          description: 'Invalid credentials'
+  /api/v1/auth/refresh:
+    post:
+      operationId: 'refreshToken'
+      summary: 'Refresh access token'
+      tags:
+        - 'Authentication'
+      security:
+        - psi_refresh: []
+      responses:
+        '200':
+          description: 'New token'
+  /api/v1/auth/sign-out:
+    post:
+      operationId: 'signOut'
+      summary: 'Sign out'
+      tags:
+        - 'Authentication'
+      security: []
+      responses:
+        '200':
+          description: 'Signed out'
+  /api/v1/auth/me:
+    get:
+      operationId: 'getCurrentProfile'
+      summary: 'Get profile'
+      tags:
+        - 'Authentication'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Profile'
+  /api/v1/admin/auth/sign-in:
+    post:
+      operationId: 'platformSignIn'
+      summary: 'Admin sign in'
+      tags:
+        - 'Authentication'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlatformSignInDto'
+      responses:
+        '200':
+          description: 'Auth result'
+  /api/v1/admin/auth/refresh:
+    post:
+      operationId: 'platformRefreshToken'
+      summary: 'Admin refresh token'
+      tags:
+        - 'Authentication'
+      security:
+        - psi_admin_refresh: []
+      responses:
+        '200':
+          description: 'New token'
+  /api/v1/staff:
+    get:
+      operationId: 'listStaff'
+      summary: 'List staff'
+      tags:
+        - 'Staff'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'List'
+  /api/v1/staff/:userId:
+    get:
+      operationId: 'getStaff'
+      summary: 'Staff detail'
+      tags:
+        - 'Staff'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Detail'
+  /api/v1/staff/:userId/suspend:
+    post:
+      operationId: 'suspendStaff'
+      summary: 'Suspend'
+      tags:
+        - 'Staff'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Suspended'
+  /api/v1/branches:
+    get:
+      operationId: 'listBranches'
+      summary: 'List branches'
+      tags:
+        - 'Branches'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'List'
+  /api/v1/organisations:
+    get:
+      operationId: 'listOrganisations'
+      summary: 'List orgs'
+      tags:
+        - 'Organisation settings'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'List'
+  /api/v1/users:
+    get:
+      operationId: 'listUsers'
+      summary: 'List users'
+      tags:
+        - 'Platform admin users'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'List'
+  /api/v1/permissions:
+    get:
+      operationId: 'listPermissions'
+      summary: 'List permissions'
+      tags:
+        - 'Permissions'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'List'
+  /api/v1/notifications:
+    get:
+      operationId: 'listNotifications'
+      summary: 'List notifications'
+      tags:
+        - 'Notifications'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'List'
+  /api/v1/notifications/:id/read:
+    post:
+      operationId: 'markRead'
+      summary: 'Mark read'
+      tags:
+        - 'Notifications'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Marked'
+  /api/v1/dashboard:
+    get:
+      operationId: 'dashboardStats'
+      summary: 'Dashboard stats'
+      tags:
+        - 'Platform admin dashboard'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Stats'
+  /api/v1/permissions/catalogue:
+    get:
+      operationId: 'listPermissionCatalogue'
+      summary: 'List permission catalogue'
+      tags:
+        - 'Permissions'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Catalogue'
+  /api/v1/permissions/roles:
+    get:
+      operationId: 'listPermissionRoles'
+      summary: 'List permission roles'
+      tags:
+        - 'Permissions'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Roles'
+  /api/v1/onboarding:
+    get:
+      operationId: 'onboardingSteps'
+      summary: 'Onboarding steps'
+      tags:
+        - 'Onboarding'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Steps'
+  /api/v1/onboarding/steps/1:
+    get:
+      operationId: 'onboardingStep1'
+      summary: 'Step 1'
+      tags:
+        - 'Onboarding'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Step 1'
+  /api/v1/onboarding/steps/2:
+    get:
+      operationId: 'onboardingStep2'
+      summary: 'Step 2'
+      tags:
+        - 'Onboarding'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Step 2'
+  /api/v1/onboarding/steps/3:
+    get:
+      operationId: 'onboardingStep3'
+      summary: 'Step 3'
+      tags:
+        - 'Onboarding'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Step 3'
+  /api/v1/onboarding/steps/4:
+    get:
+      operationId: 'onboardingStep4'
+      summary: 'Step 4'
+      tags:
+        - 'Onboarding'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Step 4'
+  /api/v1/notifications/preferences:
+    get:
+      operationId: 'notificationPreferences'
+      summary: 'Notification preferences'
+      tags:
+        - 'Notifications'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Preferences'
+    patch:
+      operationId: 'updateNotificationPreferences'
+      summary: 'Update notification preferences'
+      tags:
+        - 'Notifications'
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateNotificationPreferencesDto'
+      responses:
+        '200':
+          description: 'Preferences updated'
+  /api/v1/notifications/read-all:
+    post:
+      operationId: 'readAllNotifications'
+      summary: 'Read all notifications'
+      tags:
+        - 'Notifications'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'All marked as read'
+  /api/v1/auth/password/forgot:
+    post:
+      operationId: 'passwordForgot'
+      summary: 'Password forgot'
+      tags:
+        - 'Authentication'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordDto'
+      responses:
+        '200':
+          description: 'Recovery email sent'
+  /api/v1/auth/password/reset:
+    post:
+      operationId: 'passwordReset'
+      summary: 'Password reset'
+      tags:
+        - 'Authentication'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordDto'
+      responses:
+        '200':
+          description: 'Password reset successfully'
+  /api/v1/roles:
+    get:
+      operationId: 'listRoles'
+      summary: 'List roles'
+      tags:
+        - 'Permissions'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'List'
+  /api/v1/roles/:role:
+    get:
+      operationId: 'getRole'
+      summary: 'Get role'
+      tags:
+        - 'Permissions'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Role details'
+  /api/v1/sample-data:
+    post:
+      operationId: 'seedSampleData'
+      summary: 'Seed sample data'
+      tags:
+        - 'Onboarding'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Seed sample data'
+  /api/v1/sign-in:
+    post:
+      operationId: 'workspaceSignIn'
+      summary: 'Workspace sign in'
+      tags:
+        - 'Authentication'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignInDto'
+      responses:
+        '200':
+          description: 'Auth result'
+  /api/v1/sign-out:
+    post:
+      operationId: 'signOut'
+      summary: 'Sign out'
+      tags:
+        - 'Authentication'
+      security: []
+      responses:
+        '200':
+          description: 'Signed out'
+  /api/v1/me:
+    get:
+      operationId: 'getCurrentProfile'
+      summary: 'Get profile'
+      tags:
+        - 'Authentication'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Profile'
+  /api/v1/members/:userId:
+    get:
+      operationId: 'getMember'
+      summary: 'Get member'
+      tags:
+        - 'Onboarding'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Member details'
+  /api/v1/pharmacy/barcodes/lookup:
+    get:
+      operationId: 'lookupByBarcode'
+      summary: 'Look up by barcode'
+      tags:
+        - 'Pharmacy — Barcodes'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Medicine found'
+  /api/v1/pharmacy/batches/:id:
+    get:
+      operationId: 'getBatch'
+      summary: 'Batch detail'
+      tags:
+        - 'Pharmacy — Batches'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Batch detail'
+  /api/v1/pharmacy/medicines/:id:
+    get:
+      operationId: 'getMedicine'
+      summary: 'Medicine detail'
+      tags:
+        - 'Pharmacy — Medicines'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Medicine detail'
+  /api/v1/pharmacy/medicines/bulk:
+    post:
+      operationId: 'bulkCreateMedicines'
+      summary: 'Bulk create medicines'
+      tags:
+        - 'Pharmacy — Medicines'
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkCreateMedicinesDto'
+      responses:
+        '200':
+          description: 'Medicines created'
+  /api/v1/pharmacy/reports/daily:
+    get:
+      operationId: 'listReportsDaily'
+      summary: 'List daily reports'
+      tags:
+        - 'Pharmacy — Reports'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'List'
+  /api/v1/pharmacy/reports/dashboard:
+    get:
+      operationId: 'listReportsDashboard'
+      summary: 'List dashboard reports'
+      tags:
+        - 'Pharmacy — Reports'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'List'
+  /api/v1/pharmacy/sales/:id:
+    get:
+      operationId: 'getSale'
+      summary: 'Sale detail'
+      tags:
+        - 'Pharmacy — Sales'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Sale detail'
+  /api/v1/pharmacy/suppliers/:id:
+    get:
+      operationId: 'getSupplier'
+      summary: 'Supplier detail'
+      tags:
+        - 'Pharmacy — Suppliers'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Supplier detail'
+  /api/v1/pharmacy/transfers/:id:
+    get:
+      operationId: 'getTransfer'
+      summary: 'Transfer detail'
+      tags:
+        - 'Pharmacy — Transfers'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Transfer detail'
+  /api/v1/pharmacy/inventory/stock:
+    get:
+      operationId: 'stockLevel'
+      summary: 'Stock level'
+      tags:
+        - 'Pharmacy — Stock counts'
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 'Stock level'
+components:
+  schemas: {}
+  responses: {}
+security:
+  - bearerAuth: []
+  - psi_refresh: []
+  - psi_admin_refresh: []
+securitySchemes:
+  bearerAuth:
+    type: 'http'
+    scheme: 'bearer'
+    bearerFormat: 'JWT'
+  psi_refresh:
+    type: 'apiKey'
+    in: 'cookie'
+    name: 'psi_refresh'
+  psi_admin_refresh:
+    type: 'apiKey'
+    in: 'cookie'
+    name: 'psi_admin_refresh'
